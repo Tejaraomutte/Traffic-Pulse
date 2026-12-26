@@ -1,94 +1,124 @@
-# Real-time_Traffic_Detection_from_Tweets
-BTech CSE Final Year Project 2020-21
+# TrafficPulse
 
+TrafficPulse is a traffic-post analysis project built around the supplied
+51,100-row labeled dataset (51,035 unique post IDs). The current pipeline
+supports binary traffic relevance (`1 = traffic`, `0 = non-traffic`), a BERT
+fine-tuning script, a Django REST API, PostgreSQL configuration, and a React
+dashboard.
 
-A deep learning based real-time tarffic prediction model that is used to detect the road traffic using twitter data.
- 
-## Modules used
+X collection is intentionally not enabled yet. The dataset does not contain
+labels for incident type, sentiment, or severity, nor timestamps or map
+coordinates. Those fields remain empty rather than being guessed. The map
+will show posts once coordinates are supplied.
 
-### For CNN model creation
+The original CNN notebook and `model.h5` are retained as legacy artifacts;
+the new dashboard does not load that model. Its BERT classifier becomes
+available after the training command creates the new model files.
 
-* Google Colab - (Python3, gensim, Scikit, Pandas, tensorflow, Numpy, matplotlib)
+## Architecture
 
-### For creating website
+1. **Training data** — import the existing headerless CSV (label, post ID,
+   text, location).
+2. **Text model** — fine-tune `bert-base-uncased` for traffic vs.
+   non-traffic classification and evaluate on a stratified 20% test split.
+3. **Enrichment-ready records** — store incident type, sentiment, severity,
+   time, and coordinates as nullable fields until suitable labels or metadata
+   are available.
+4. **Storage and API** — Django REST Framework with PostgreSQL through
+   `DATABASE_URL`; SQLite is used for local development by default.
+5. **Dashboard** — React/TypeScript with an incident table, filters, summary
+   cards, classifier form, and a Leaflet map for geocoded posts.
 
-* django
-* pandas
-* datetime
-* time
-* tensorflow
-* requests
-* json
-* tweepy
-* numpy
-* pytz
-* csv
-* HTML5-CSS
+## Run locally on Windows
 
-## Steps to run .ipynb files
+From the repository root:
 
-* Use [Google Colab](https://colab.research.google.com/notebooks/) to run .ipynb files in the cloud.
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 
-## Steps to deploy model in local system
+Set-Location .\Source_Code\Frame_work_Django\buttonpython
+python manage.py migrate
+python manage.py import_training_data
+python manage.py runserver 127.0.0.1:8000
+```
 
-* Open cmd
-* Create virtual environment
-* Install dependencies mentioned above for django
-* Change directory to the place where the code is saved(directory -> buttonpython)
-* run "python3 manage.py runserver 127.0.0.1:5000". 
-* Copy the local link.
-* Paste it on browser to deploy locally
+In a second terminal, from the repository root:
 
-### Step 1 — Install virtualenv
+```powershell
+Set-Location .\frontend
+npm install
+npm run dev
+```
 
-To install virtualenv, we will use the pip3 command, as shown below:
+Open the URL printed by Vite (normally `http://127.0.0.1:5173`). Vite proxies
+`/api` requests to Django on port 8000. The import command is safe to rerun; it
+skips repeated IDs in the CSV and source IDs already in the database.
 
-    pip3 install virtualenv
+### Review and enrich records
 
- 
+To annotate records in Django admin, create an administrator account:
 
-Once it is installed, run a version check to verify that the installation has completed successfully:
+```powershell
+python manage.py createsuperuser
+```
 
-    virtualenv --version
+Open `http://127.0.0.1:8000/admin/` and fill in only classifications and
+metadata supported by review or source data. Mark manually reviewed traffic
+labels as `Human reviewed`. The React dashboard displays unavailable fields as
+`Not labeled`.
 
-### Step 2 — Install Django
+### PostgreSQL
 
-Install Django within a virtualenv.
+Create a PostgreSQL database, then set `DATABASE_URL` before running Django
+migrations and the server:
 
-This is ideal for when you need your version of Django to be isolated from the global environment of your server.
+```powershell
+$env:DATABASE_URL = "postgresql://trafficpulse:your-password@localhost:5432/trafficpulse"
+```
 
-While in the server’s home directory, we have to create the directory that will contain our Django application. Run the following command to create a directory called django-apps, or another name of your choice. Then navigate to the directory.
+Use the same setting in every terminal that runs Django. If it is not set,
+TrafficPulse uses the ignored local database file
+`Source_Code/Frame_work_Django/buttonpython/trafficpulse.sqlite3`.
 
-    mkdir buttonpython
-    cd buttonpython
+## Train the BERT classifier
 
-While inside the django-apps directory, create your virtual environment. Let’s call it cnn_env.
+Install the optional ML dependencies from the repository root:
 
-    virtualenv cnn_env
+```powershell
+python -m pip install -r requirements-ml.txt
+```
 
- Now, activate the virtual environment with the following command:
+Then run:
 
-    . cnn_env/bin/activate
+```powershell
+python -m ml.train_classifier
+```
 
-Within the environment, install the Django package using pip. Installing Django allows us to create and run Django applications. To learn more about Django, read our tutorial series on Django Development.
+Training downloads the public `bert-base-uncased` checkpoint, uses a
+deterministic stratified 80/20 train/test split, and saves the fine-tuned model
+and evaluation metrics under
+`Source_Code/Frame_work_Django/buttonpython/artifacts/traffic-bert/`.
+Training can be compute-intensive; a suitable PyTorch build and GPU are
+recommended.
 
-    pip install django
+Once training finishes, restart Django. The dashboard classifier form and
+`POST /api/classify/` use the saved model. Until then, that endpoint returns
+HTTP 503 with a setup message.
 
- Once installed, verify your Django installation by running a version check:
+## API
 
-    django-admin --version
-    
-### Step 3 : Install the following.
+- `GET /api/health/` — API and classifier readiness.
+- `GET /api/incidents/` — paginated posts; supports `search` and
+  `traffic=true|false|all`.
+- `GET /api/incidents/summary/` — label, timestamp, and coordinate counts.
+- `GET /api/incidents/map/` — only posts with coordinates.
+- `POST /api/classify/` — classify `{"text": "..."}` with the trained model
+  (30 requests per minute per client).
 
-* nltk
-* pandas
-* geopy
-* tweepy
-   
-
-## Note:-
-
-* If changes in dataset is made, model might give out undesirable outputs.
-* Install all python modules mentioned above before running the project.
-* tweet_final.csv gives output after prediction based on real-time  data in csv format.
-
+The CSV import provides training labels and text locations. It does not
+geocode locations, infer incident categories, assign severity or sentiment,
+or invent post times. X ingestion and any additional supervised classifiers
+should be added after the corresponding permissions, metadata, and labeled
+training examples are available.

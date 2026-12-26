@@ -2,3 +2,8 @@
 *.py[cod]
 **/.venv/
 **/venv/
+**/node_modules/
+**/dist/
+**/trafficpulse.sqlite3
+**/artifacts/traffic-bert/
+.env
